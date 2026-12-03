@@ -62,20 +62,36 @@ def _crop_at(src, info, t, cx, cy, w, h, out_w):
 
 
 # ---------------------------------------------------------------- who
+def _strip_box(c, info):
+    """Framed on the player: ~9 shirt-heights tall, most of it above them for the ball's flight."""
+    UW, UH = info["upright"]
+    h = int(min(UH, max(420, min(900, (c.get("shirt_h") or 60) * 9))))
+    w = int(min(UW, h * 0.8))
+    x0 = int(min(max(0, c["x"] - w / 2), UW - w)); y0 = int(min(max(0, c["y"] - 0.6 * h), UH - h))
+    return x0, y0, w, h
+
+
+def _covered(img):
+    """Lens partly covered (bag, hand) or in the dark: a big share of near-black pixels."""
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    return (g < 35).mean() > 0.3 or g.mean() < 40
+
+
 def who(work, files, ranges, n=12, min_gap=15.0):
-    """Gallery of the biggest (closest) appearances of the colour, spread across the footage."""
-    picks = []
-    per_file = max(1, n // len(files) + 1)
+    """Gallery of the biggest (closest) appearances of the colour, spread across files and time."""
+    per_file = {}
     for src in files:
         d = scan_cached(work, src, ranges)
         sc, H = d["scale"], d.get("height", 480)
         end = d["rows"][-1][0] if d["rows"] else 0
+        margin = min(10.0, 0.05 * end)  # phone being set down / picked up
         fixed = find.static_cells(d["rows"], 1, min_area=20)
         best = []
         for t, jerseys, _ in d["rows"]:
-            if t < min(10.0, 0.05 * end) or t > end - min(10.0, 0.05 * end):  # phone set down / picked up
+            if t < margin or t > end - margin:
                 continue
-            big = [j for j in jerseys if j[4] >= 20 and j[3] < 0.25 * H and not find.is_static(j, fixed)]
+            big = [j for j in jerseys if j[4] >= 20 and j[3] < 0.25 * H and find.torso_like(j)
+                   and not find.is_static(j, fixed)]
             if big:
                 x, y, w, h, a = max(big, key=lambda j: j[3])
                 best.append((h, t, (x + w / 2) * sc, (y + h / 2) * sc, h * sc))
@@ -84,19 +100,27 @@ def who(work, files, ranges, n=12, min_gap=15.0):
         for h, t, cx, cy, hh in best:
             if all(abs(t - c[1]) >= min_gap for c in chosen):
                 chosen.append((h, t, cx, cy, hh))
-            if len(chosen) >= per_file:
+            if len(chosen) >= n:
                 break
-        picks += [{"file": src, "t": t, "x": round(cx), "y": round(cy), "shirt_h": round(hh)}
-                  for _, t, cx, cy, hh in chosen]
-    picks = picks[:n]
-    tiles = []
-    for i, p in enumerate(picks, 1):
-        info = ffprobe(p["file"])
-        side = int(max(260, p["shirt_h"] * 5))
-        c = _crop_at(p["file"], info, p["t"], p["x"], p["y"] + p["shirt_h"] * 0.6, side, int(side * 1.4), 260)
-        _label(c, f"#{i} {os.path.basename(p['file'])[:12]} {fmt_t(p['t'])}")
-        tiles.append(c)
-        p["n"] = i
+        per_file[src] = [{"file": src, "t": t, "x": round(cx), "y": round(cy), "shirt_h": round(hh)}
+                         for _, t, cx, cy, hh in chosen]
+    # round-robin over files so every recording gets a fair share; drop blurry/dark crops
+    picks, tiles, infos = [], [], {}
+    queues = [list(v) for v in per_file.values()]
+    while len(picks) < n and any(queues):
+        for q in queues:
+            while q and len(picks) < n:
+                p = q.pop(0)
+                info = infos.setdefault(p["file"], ffprobe(p["file"]))
+                side = int(max(260, p["shirt_h"] * 5))
+                c = _crop_at(p["file"], info, p["t"], p["x"], p["y"] + p["shirt_h"] * 0.6, side, int(side * 1.4), 260)
+                if _covered(c):  # lens in a bag or against a hand
+                    continue
+                p["n"] = len(picks) + 1
+                _label(c, f"#{p['n']} {os.path.basename(p['file'])[:12]} {fmt_t(p['t'])}")
+                picks.append(p)
+                tiles.append(c)
+                break
     _save(os.path.join(work, "who.json"), picks)
     if tiles:
         cv2.imwrite(os.path.join(work, "who.jpg"), find.tile(tiles, 4), [cv2.IMWRITE_JPEG_QUALITY, 85])
@@ -110,7 +134,8 @@ def _near(scan_data, min_h_frac=0.045, min_dur=1.4, max_dur=6.0):
     fixed = find.static_cells(scan_data["rows"], 1, min_area=20)
     seg, out = [], []
     for t, jerseys, _ in scan_data["rows"] + [[1e9, [], []]]:
-        big = [j for j in jerseys if j[3] >= min_h_frac * H and j[4] >= 20 and not find.is_static(j, fixed)]
+        big = [j for j in jerseys if j[3] >= min_h_frac * H and j[4] >= 20 and find.torso_like(j)
+               and not find.is_static(j, fixed)]
         if big and (not seg or t - seg[0][0] < max_dur):
             seg.append((t, max(big, key=lambda j: j[3])))
             continue
@@ -128,6 +153,20 @@ def _sat(x, cap):
     return cap * (1 - math.exp(-x / cap))
 
 
+def _same_wrong_player(c, cands, verdicts, secs=10.0, px=220):
+    """A 'not-me' usually stays in the same spot for a while: hide candidates near one."""
+    by_id = {x["id"]: x for x in cands}
+    for cid, v in verdicts.items():
+        o = by_id.get(cid)
+        if not o or o["file"] != c["file"]:
+            continue
+        if abs(o["t"] - c["t"]) <= 4.0:  # same moment as one already judged, whatever the verdict
+            return True
+        if v.get("verdict") == "not-me" and abs(o["t"] - c["t"]) <= secs and abs(o["x"] - c["x"]) <= px:
+            return True
+    return False
+
+
 def _skipped(c, skips):
     return any(os.path.basename(c["file"]).startswith(f) and a <= c["t"] <= b for f, a, b in skips)
 
@@ -141,24 +180,31 @@ def search(work, files, ranges, mode="mine"):
         base = os.path.splitext(os.path.basename(src))[0]
         air = find.shots_in_air(d, top=400)
         end = d["rows"][-1][0] if d["rows"] else 0
-        margin = min(8.0, 0.05 * end)
-        edge = lambda t: t < margin or t > end - margin  # phone being set down / picked up
+        # start: phone being set down. end: someone walking up to stop the recording (looks like a
+        # big, close-up player and outranks real plays), so the tail margin is longer.
+        head, tail = min(8.0, 0.05 * end), min(30.0, 0.05 * end)
+        edge = lambda t: t < head or t > end - tail
         if mode == "mine":
             held = find.candidates(d, top=400)
             for c in held:
-                # the player's ball goes up within ~2 s of them holding it high -> their shot
-                # ...and the flight starts near them (not a shot across the court)
+                # A shot is a SHORT hold (gather -> release, <1 s) with a flight that starts as the hold
+                # ends, near the player. Measured on real games: shots held 1-4 frames at 5 fps with the
+                # flight starting -0.8..+2 s after; false hits held 12-46 frames (dribbling, walking with
+                # the ball) and the "flight" began seconds before the hold ended.
                 W = d["width"] * d["scale"]
-                follow = [a for a in air if c["start"] - 0.4 <= a["start"] <= c["end"] + 2.0
+                follow = [a for a in air if c["end"] - 0.8 <= a["start"] <= c["end"] + 2.0
                           and abs(a["x"] - c["x"]) < 0.25 * W]
-                kind = "my-shot" if follow else "my-ball"
-                # a held ball followed by a flight is the signal; cap both so long noisy holds
-                # (dribbling near the camera) or long noisy "flights" (ceiling) can't dominate
-                score = _sat(c["score"], 20) + (25 + 2 * _sat(follow[0]["score"], 10) if follow else 0)
+                if follow:
+                    a = max(follow, key=lambda a: a["score"])
+                    kind = "my-shot"
+                    score = 40 + 2 * _sat(a["score"], 10) - 1.5 * max(0, c["frames"] - 4)
+                else:
+                    kind = "my-ball"
+                    score = _sat(c["score"], 20)
                 if edge(c["start"]):
                     continue
                 cands.append({"file": src, "t": c["start"], "kind": kind, "score": round(score, 1),
-                              "show_t": follow[0]["start"] if follow else c["start"] + 0.3,
+                              "show_t": a["start"] if follow else c["start"] + 0.3,
                               "x": c["x"], "y": c["shirt_top"] + c["shirt_h"] // 2, "shirt_h": c["shirt_h"]})
             for c in _near(d):
                 if edge(c["start"]):
@@ -206,14 +252,26 @@ def review(work, batch=6, pre=2.5, post=3.5, include_shown=False, kinds=None, sp
     pool = [c for c in cands if c["id"] not in marks["marks"]
             and (include_shown or c["id"] not in marks["shown"])
             and not _skipped(c, marks.get("skip", []))
+            and not _same_wrong_player(c, cands, marks["marks"])
             and (not kinds or set(kinds) & set(c["kinds"]))]
-    picked = []
+    picked, infos = [], {}
     for c in pool:
-        if all(c["file"] != p["file"] or abs(c["t"] - p["t"]) >= spread for p in picked):
-            picked.append(c)
+        if not all(c["file"] != p["file"] or abs(c["t"] - p["t"]) >= spread for p in picked):
+            continue
+        info = infos.setdefault(c["file"], ffprobe(c["file"]))
+        f = next(frames(c["file"], 540, start=c.get("show_t", c["t"]), info=info, max_frames=1), None)
+        if f is not None:
+            k = 540 / info["upright"][0]
+            x0, y0, w, h = (int(v * k) for v in _strip_box(c, info))
+            f = f[y0:y0 + h, x0:x0 + w]
+        if f is None or _covered(f):  # camera covered, in a bag, or pointed at the floor
+            marks["marks"][c["id"]] = {"verdict": "no", "note": "auto: camera covered or dark"}
+            continue
+        picked.append(c)
         if len(picked) >= batch:
             break
     if not picked:
+        _save(os.path.join(work, "marks.json"), marks)
         return [], None
     rdir = os.path.join(work, "review")
     os.makedirs(rdir, exist_ok=True)
@@ -233,14 +291,27 @@ def review(work, batch=6, pre=2.5, post=3.5, include_shown=False, kinds=None, sp
         strip = os.path.join(rdir, f"{safe}.strip.jpg")
         if not os.path.exists(strip):
             UW, UH = info["upright"]
-            w, h = min(UW, 720), min(UH, 1000)
-            x0 = int(min(max(0, c["x"] - w / 2), UW - w)); y0 = int(min(max(0, c["y"] - 0.75 * h), UH - h))
-            t0 = max(0.0, c.get("show_t", c["t"]) - 1.0)
-            find.sheet(c["file"], strip, t0, dur=3.0, fps=3, cols=9, crop=(x0, y0, w, h), tile_w=200)
+            x0, y0, w, h = _strip_box(c, info)
+            # from the start of the hold (or 1 s before the flight) for 4 s: gather, release and the ball's path
+            t0 = max(0.0, min(c["t"], c.get("show_t", c["t"]) - 1.0))
+            find.sheet(c["file"], strip, t0, dur=4.0, fps=2.5, cols=10, crop=(x0, y0, w, h), tile_w=190)
         c["preview"] = os.path.abspath(clip)
         c["strip"] = os.path.abspath(strip)
         c["n"] = i
         marks["shown"].append(c["id"])
+    # all strips stacked, numbered like the board: one image to pre-screen the whole batch
+    rows = []
+    for c in picked:
+        im = cv2.imread(c["strip"])
+        if im is None:
+            continue
+        bar = np.zeros((30, im.shape[1], 3), np.uint8)
+        _label(bar, f"{c['n']}. {c['id']}  {c['kind']}")
+        rows.append(np.vstack([bar, im]))
+    if rows:
+        w = max(r.shape[1] for r in rows)
+        rows = [cv2.copyMakeBorder(r, 0, 6, 0, w - r.shape[1], cv2.BORDER_CONSTANT) for r in rows]
+        cv2.imwrite(os.path.join(rdir, f"batch-{n_batch}.strips.jpg"), np.vstack(rows), [cv2.IMWRITE_JPEG_QUALITY, 85])
     board = os.path.join(rdir, f"batch-{n_batch}.jpg")
     cv2.imwrite(board, find.tile(tiles, 3), [cv2.IMWRITE_JPEG_QUALITY, 85])
     _save(os.path.join(work, "marks.json"), marks)

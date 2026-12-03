@@ -49,7 +49,9 @@ The first run scans each file once (about 1 min per 15 min of 4K) and caches the
 | `close-up` | they're big in frame for a while: good footage even without a shot |
 | `shot` | (`--mode any`) a ball flight above head height |
 
-The ranking is a starting guess, not an answer. In testing, the person's real shots ranked 20th-100th of ~160. The loop is what finds them.
+The ranking is a starting guess, not an answer. A shot scores high when the hold is short (gather to release in under 1 s) and a ball flight starts near the player as the hold ends. Long holds (dribbling, walking with the ball) score low.
+
+**Blind test on 3 games (55 min of footage, no timestamps):** 216 candidates. After 4 batches of 8 (32 screened), 4 of the person's 5 known shots had been found. The fifth only showed up as an aftermath frame.
 
 ## 4. Pre-screen before you show anything
 
@@ -57,13 +59,13 @@ The ranking is a starting guess, not an answer. In testing, the person's real sh
 python3 scripts/hoops.py review --work WORK --batch 8
 ```
 
-Each candidate gets a `strip` (9 frames, from 1 s before the moment to 2 s after, cropped on the player) and a 6 s 540p `clip`. Before the person sees anything, **read every strip yourself**:
+Each candidate gets a 6 s 540p `clip` and a `strip`: 10 frames over 4 s, from the start of the hold, cropped on the player. `review` also stacks the whole batch's strips into one image, `batch-N.strips.jpg`. **Read that image yourself before the person sees anything:**
 
 - **Wrong player** (a teammate in the same colour, green shoes or shorts, a bag): `mark N not-me`. If the profile matches something that isn't a shirt, mention it and tighten the profile.
-- **No basketball action** (standing, walking, warm-up, dead ball, the phone moving): `mark N no --note "why"`.
+- **No basketball action** (standing, walking, warm-up, dead ball, the phone moving): `mark N no --note "why"`. Frames where the lens is covered (the phone in a bag) are rejected automatically.
 - **Them with the ball, a shot, a drive, a block:** keep it.
 
-When a whole stretch is junk (warm-ups before the game, a water break, a different game), `skip IMG_8969 0 2:00` hides it from every later batch. Keep pulling batches until you have 3-6 keepers or the candidates run out.
+Once something is marked, candidates within 4 s of it are hidden, and so are candidates within 10 s of a `not-me` in the same part of the frame (the same wrong player). When a whole stretch is junk (warm-ups before the game, a water break, a different game), `skip IMG_8969 0 2:00` hides it from every later batch. Keep pulling batches until you have 3-6 keepers or the candidates run out.
 
 ## 5. Ask: "Is this what you want?"
 
@@ -93,7 +95,7 @@ Repeat steps 4-6. Each `review` shows only unseen, unmarked candidates, at least
 
 ## 7. Verify and deliver
 
-For every "yes", run `hoops-verify-play` (release, rim, outcome, in/out window). Then `cut` the final clips and hand back the list: what happens, make or miss, where the file is. Offer the next step, such as stitching the clips into a video (HyperFrames).
+For every "yes", run `hoops-verify-play` (release, rim, outcome, in/out window) **before telling the person it's a shot**. Strips can mislead. In the blind test, a "rise-up over two defenders" turned out in the 6 fps release sheet to be a pass out of a trap. Then `cut` the final clips and hand back the list: what happens, make or miss, where the file is. Offer the next step, such as stitching the clips into a video (HyperFrames).
 
 ## Rules
 

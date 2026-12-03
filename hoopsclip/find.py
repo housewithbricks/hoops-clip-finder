@@ -64,6 +64,11 @@ def static_cells(rows, idx, cell=10, frac=0.08, min_area=0, min_secs=20.0):
     return {k for k, v in occ.items() if v > need}
 
 
+def torso_like(blob):
+    """Shirts are about as tall as wide or taller; shoes, socks and shorts stripes are flat and wide."""
+    return blob[2] <= 1.4 * blob[3]
+
+
 def is_static(blob, static, cell=10):
     x, y, w, h, _ = blob
     return (int((x + w / 2) // cell), int((y + h / 2) // cell)) in static
@@ -77,7 +82,7 @@ def candidates(scan_data, min_area=25, top=40, near=None):
     for t, jerseys, balls in rows:
         best = None
         for gx, gy, gw, gh, ga in jerseys:
-            if ga < min_area or is_static((gx, gy, gw, gh, ga), fixed):
+            if ga < min_area or not torso_like((gx, gy, gw, gh, ga)) or is_static((gx, gy, gw, gh, ga), fixed):
                 continue
             gcx = gx + gw / 2
             for bx, by, bw, bh, _ in balls:

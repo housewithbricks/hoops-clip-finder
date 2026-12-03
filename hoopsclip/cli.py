@@ -108,6 +108,7 @@ def cmd_review(a):
     for c in picked:
         print(f"{c['n']}. {c['id']:<22} {c['kind']:<9} {os.path.basename(c['file'])} {fmt_t(c['t'])}\n     clip  {c['preview']}\n     strip {c['strip']}")
     print(f"board -> {board}")
+    print(f"strips -> {board[:-4]}.strips.jpg  (pre-screen these before showing the person anything)")
 
 
 def cmd_mark(a):
