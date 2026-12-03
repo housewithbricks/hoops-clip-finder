@@ -1,36 +1,50 @@
 # hoops-clip-finder
 
-This is a Claude Code skill that finds one player's plays in long basketball recordings. It ranks candidate moments by jersey colour and ball position, confirms them through contact sheets that Claude reads, cuts upright SDR clips, and tracks the player for camera-follow and name-tag overlays in a [HyperFrames](https://hyperframes.studio) edit.
+This is a Claude Code skill and CLI that finds **your** plays, or **anyone's** good plays, in long basketball recordings, then exports them as clean vertical clips.
+
+It scans a whole game cheaply for two signals: the ball held above your jersey colour, and the ball flying above head height. It ranks the moments it finds, and Claude confirms each one by reading contact sheets. Confirmed plays are cut to upright SDR 1080x1920, with iPhone HDR tone-mapped and rotation fixed, ready for an editor or [HyperFrames](https://hyperframes.studio).
 
 ## Install
 
 ```bash
 git clone <this repo> ~/projects/hoops-clip-finder
-ln -s ~/projects/hoops-clip-finder ~/.claude/skills/hoops-clip-finder
-python3 -m venv ~/.venvs/hoops && ~/.venvs/hoops/bin/pip install -r ~/projects/hoops-clip-finder/requirements.txt
-brew install ffmpeg   # or your platform's ffmpeg build (needs libx264)
+ln -s ~/projects/hoops-clip-finder ~/.claude/skills/hoops-clip-finder     # make it a Claude Code skill
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+brew install ffmpeg                                                        # needs libx264
 ```
 
-Then ask Claude something like: *"Find the clips of me scoring in these game videos. I'm in the green shirt with the black knee sleeve."*
+Then ask Claude: *"Find the clips of me scoring in these game videos. I'm in the green shirt with the black knee sleeve."* Or: *"Pull the best plays out of this game."*
 
 ## CLI
 
 ```
-scripts/hoops.py probe       size, duration, rotation, HDR transfer
-scripts/hoops.py pick-color  HSV range from a pixel on the player's shirt
-scripts/hoops.py scan        per-frame jersey and ball blobs for a whole video
-scripts/hoops.py candidates  ranked "ball held above jersey" moments
-scripts/hoops.py sheet       contact sheet of a window, optional crop + pixel grid
-scripts/hoops.py cut         upright SDR 1080x1920 clip (tone-maps iPhone HDR)
-scripts/hoops.py track       follow the jersey through a clip (+ debug sheet)
-scripts/hoops.py keys        track from hand-placed keyframes
-scripts/hoops.py camkeys     camera-follow + tag keyframes for a timeline
+python3 scripts/hoops.py probe       video facts: size, duration, rotation, HDR
+python3 scripts/hoops.py pick-color  HSV range from a pixel on the player's shirt
+python3 scripts/hoops.py scan        per-frame jersey and ball blobs for a whole video
+python3 scripts/hoops.py candidates  ranked moments: --mode mine (your jersey) | any (shots in the air)
+python3 scripts/hoops.py sheet       contact sheet of a window, crop + pixel grid
+python3 scripts/hoops.py cut         export an upright SDR clip
 ```
 
-See [SKILL.md](SKILL.md) for the workflow, [references/hyperframes-follow.md](references/hyperframes-follow.md) for the edit side, and [references/pitfalls.md](references/pitfalls.md) for what goes wrong.
+## Example
+
+```bash
+python3 scripts/hoops.py scan game.MOV work/game.json --color green
+python3 scripts/hoops.py candidates work/game.json --mode mine --top 20
+python3 scripts/hoops.py sheet game.MOV work/check.jpg --start 561 --dur 4 --fps 4 --crop 0,500,700,600 --grid
+python3 scripts/hoops.py cut game.MOV clips/jumper.mp4 --start 560.8 --dur 4.6 --log clips/cuts.tsv
+```
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests     # builds a synthetic clip with ffmpeg; no footage needed
+```
 
 ## Limits
 
-- Colour-based: white, grey or black kits need hand-placed `keys`.
-- `candidates` finds shot-like poses, not makes. A person (or Claude reading the sheets) confirms every play.
+- Colour-based: a white, grey or black kit can't be singled out, so use `--mode any` and look.
+- Candidates are shot-like moments, not confirmed makes. Every play is confirmed by eye before export.
 - HDR tone-mapping uses VideoToolbox on macOS, or zscale+tonemap elsewhere. Without either, colours come out washed out.
+
+See [SKILL.md](SKILL.md) for the full workflow and [references/pitfalls.md](references/pitfalls.md) for what goes wrong.
