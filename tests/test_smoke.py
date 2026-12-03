@@ -67,6 +67,17 @@ class Smoke(unittest.TestCase):
         self.assertEqual(i["upright"], (540, 960))
         self.assertAlmostEqual(i["duration"], 2.0, delta=0.15)
 
+    def test_profile_and_verify(self):
+        from hoopsclip.cli import main
+        prof = os.path.join(self.tmp, "me.profile.json")
+        main(["profile", self.src, prof, "--t", "1.0", "--x", "160", "--y", "540", "--features", "test"])
+        p = json.load(open(prof))
+        self.assertTrue(os.path.exists(p["ref_image"]))
+        self.assertTrue(40 <= p["median_hsv"][0] <= 85)
+        out = os.path.join(self.tmp, "verify")
+        main(["verify", self.src, out, "--t", "2.0", "--x", "200", "--y", "540", "--follow", "2"])
+        self.assertEqual(sorted(os.listdir(out)), ["1-context.jpg", "2-release.jpg", "3-follow.jpg"])
+
 
 if __name__ == "__main__":
     unittest.main()

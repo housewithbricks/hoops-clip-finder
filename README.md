@@ -8,12 +8,21 @@ It scans a whole game cheaply for two signals: the ball held above your jersey c
 
 ```bash
 git clone <this repo> ~/projects/hoops-clip-finder
-ln -s ~/projects/hoops-clip-finder ~/.claude/skills/hoops-clip-finder     # make it a Claude Code skill
+~/projects/hoops-clip-finder/install.sh                                   # links the skills into ~/.claude/skills
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 brew install ffmpeg                                                        # needs libx264
 ```
 
 Then ask Claude: *"Find the clips of me scoring in these game videos. I'm in the green shirt with the black knee sleeve."* Or: *"Pull the best plays out of this game."*
+
+## Skills
+
+| Skill | Job |
+|---|---|
+| `hoops-clip-finder` | the overall workflow: scan, rank, verify, export |
+| `hoops-player-id` | build a player profile so same-colour teammates aren't mistaken for you |
+| `hoops-find-timestamp` | search protocol for "around 9:30 in the second video" |
+| `hoops-verify-play` | five-fact check before anything is cut or called a bucket |
 
 ## CLI
 
@@ -24,6 +33,8 @@ python3 scripts/hoops.py scan        per-frame jersey and ball blobs for a whole
 python3 scripts/hoops.py candidates  ranked moments: --mode mine (your jersey) | any (shots in the air)
 python3 scripts/hoops.py sheet       contact sheet of a window, crop + pixel grid
 python3 scripts/hoops.py cut         export an upright SDR clip
+python3 scripts/hoops.py profile     save who the player is (colour, features, reference crop)
+python3 scripts/hoops.py verify      evidence pack for one play: context, release, ball-to-rim
 ```
 
 ## Example
@@ -47,4 +58,4 @@ python3 -m unittest discover -s tests     # builds a synthetic clip with ffmpeg;
 - Candidates are shot-like moments, not confirmed makes. Every play is confirmed by eye before export.
 - HDR tone-mapping uses VideoToolbox on macOS, or zscale+tonemap elsewhere. Without either, colours come out washed out.
 
-See [SKILL.md](SKILL.md) for the full workflow and [references/pitfalls.md](references/pitfalls.md) for what goes wrong.
+See [skills/hoops-clip-finder/SKILL.md](skills/hoops-clip-finder/SKILL.md) for the full workflow and [references/pitfalls.md](references/pitfalls.md) for what goes wrong.
