@@ -71,7 +71,8 @@ class Smoke(unittest.TestCase):
         from hoopsclip.cli import main
         prof = os.path.join(self.tmp, "me.profile.json")
         main(["profile", self.src, prof, "--t", "1.0", "--x", "160", "--y", "540", "--features", "test"])
-        p = json.load(open(prof))
+        with open(prof) as fh:
+            p = json.load(fh)
         self.assertTrue(os.path.exists(p["ref_image"]))
         self.assertTrue(40 <= p["median_hsv"][0] <= 85)
         out = os.path.join(self.tmp, "verify")
