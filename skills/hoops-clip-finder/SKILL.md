@@ -13,6 +13,7 @@ Commands: `python3 scripts/hoops.py <command>`. Needs `ffmpeg`, `numpy` and `ope
 
 ## Companion skills (use them; they are where accuracy comes from)
 
+- **`hoops-review-loop`:** the default when the person gives no timestamps ("find clips of me, I'm in green"). Gallery, search everything, pre-screen, send previews, ask, refine.
 - **`hoops-player-id`:** build a player profile (colour, second features, reference crop) before searching for someone's plays.
 - **`hoops-find-timestamp`:** the search protocol when the person gives a rough time or a screenshot.
 - **`hoops-verify-play`:** the five-fact check (player, release, rim, outcome, window) for every candidate, before cutting or labeling.

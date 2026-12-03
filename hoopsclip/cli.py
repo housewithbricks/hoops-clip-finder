@@ -11,11 +11,18 @@
   profile     save who the player is: jersey HSV, second features, a reference crop
   verify      evidence pack for one play: context, release close-up, ball-to-rim follow
 
+No timestamps? Run a session over whole recordings (state lives in --work):
+  who         numbered gallery of everyone in the colour; the person picks themselves
+  search      scan every file once (cached) and rank candidates from several detectors
+  review      next batch of unseen candidates: preview clips + a numbered board image
+  mark        record a verdict (yes / no / not-me / maybe) by id or by number on the last board
+  skip        leave a stretch out of future batches ("the first 5 minutes are warm-ups")
+
 Coordinates are pixels of the upright full-resolution frame. Times are seconds in the file.
 """
 import argparse, json, os, sys
 
-from . import find
+from . import find, session
 from .video import cut, ffprobe, fmt_t, require_ffmpeg, resolve_colour
 
 
@@ -74,10 +81,73 @@ def cmd_sheet(a):
     print(f"{n} frames -> {a.out}")
 
 
+def cmd_who(a):
+    picks = session.who(a.work, a.files, _colour(a), n=a.n)
+    for p in picks:
+        print(f"#{p['n']:<2} {os.path.basename(p['file'])} {fmt_t(p['t'])}  x={p['x']} y={p['y']}")
+    print(f"gallery -> {os.path.join(a.work, 'who.jpg')}  (ask: which number is you?)")
+
+
+def cmd_search(a):
+    cands = session.search(a.work, a.files, _colour(a), mode=a.mode)
+    kinds = {}
+    for c in cands:
+        kinds[c["kind"]] = kinds.get(c["kind"], 0) + 1
+    print(f"{len(cands)} candidates ({', '.join(f'{k}: {v}' for k, v in sorted(kinds.items()))}) "
+          f"-> {os.path.join(a.work, 'candidates.json')}")
+    for c in cands[:a.show]:
+        print(f"  {c['id']:<22} {c['kind']:<9} score={c['score']:<6} kinds={','.join(c['kinds'])}")
+
+
+def cmd_review(a):
+    picked, board = session.review(a.work, batch=a.batch, include_shown=a.again, spread=a.spread,
+                                   kinds=a.kinds.split(",") if a.kinds else None)
+    if not picked:
+        print("nothing left to review (all candidates marked or shown; try --again or a new search)")
+        return
+    for c in picked:
+        print(f"{c['n']}. {c['id']:<22} {c['kind']:<9} {os.path.basename(c['file'])} {fmt_t(c['t'])}\n     clip  {c['preview']}\n     strip {c['strip']}")
+    print(f"board -> {board}")
+
+
+def cmd_mark(a):
+    cid = a.id
+    if cid.isdigit():  # number on the most recent review board
+        rdir = os.path.join(a.work, "review")
+        batches = sorted((f for f in os.listdir(rdir) if f.startswith("batch-") and f.endswith(".json")),
+                         key=lambda f: int(f[6:-5]))
+        with open(os.path.join(rdir, batches[-1])) as fh:
+            cid = {str(c["n"]): c["id"] for c in json.load(fh)}[cid]
+    session.mark(a.work, cid, a.verdict, a.note)
+    print(f"{cid}: {a.verdict}" + (f" ({a.note})" if a.note else ""))
+
+
+def _secs(v):
+    """'95', '1:35' or '1:02:03' -> seconds."""
+    out = 0.0
+    for part in str(v).split(":"):
+        out = out * 60 + float(part)
+    return out
+
+
+def cmd_skip(a):
+    end = _secs(a.end) if a.end != "end" else 1e9
+    skips = session.skip(a.work, a.file, _secs(a.start), end)
+    print(f"skipping {len(skips)} stretch(es): " + ", ".join(f"{f} {fmt_t(s)}-{'end' if e >= 1e9 else fmt_t(e)}" for f, s, e in skips))
+
+
 def cmd_profile(a):
     import cv2
     from .video import frames
-    (h, s, v), rng = find.pick_color(a.src, a.t, a.x, a.y)
+    a.src, a.out = (a.paths[0], a.paths[1]) if len(a.paths) > 1 else (None, a.paths[0])
+    if a.who is not None:
+        with open(os.path.join(a.work, "who.json")) as fh:
+            p = {str(x["n"]): x for x in json.load(fh)}[str(a.who)]
+        a.src, a.t, a.x, a.y = p["file"], p["t"], p["x"], p["y"]
+    if a.src is None or a.t is None or a.x is None or a.y is None:
+        raise SystemExit("profile needs SRC --t --x --y, or --who N --work DIR")
+    hint = resolve_colour(a.color, a.hsv) if (a.who is not None or a.color_hint) else None
+    (h, s, v), rng = find.pick_color(a.src, a.t, a.x, a.y, hint=hint)
     info = ffprobe(a.src)
     f = next(frames(a.src, info["upright"][0], start=a.t, info=info, max_frames=1))
     x, y, w, hh = _clamp_crop(info, a.x - 200, a.y - 250, 400, 600)
@@ -158,10 +228,15 @@ def main(argv=None):
     p.add_argument("--grid", action="store_true", help="full-frame pixel gridlines every 100px")
     p.set_defaults(fn=cmd_sheet)
 
-    p = sp.add_parser("profile", help="save who the player is"); p.add_argument("src"); p.add_argument("out")
-    p.add_argument("--t", type=float, required=True, help="a time where the player is clearly visible")
-    p.add_argument("--x", type=int, required=True); p.add_argument("--y", type=int, required=True,
-                                                                    help="a point on their shirt")
+    p = sp.add_parser("profile", help="save who the player is")
+    p.add_argument("paths", nargs="+", metavar="[SRC] OUT", help="SRC OUT, or just OUT with --who")
+    p.add_argument("--t", type=float, help="a time where the player is clearly visible")
+    p.add_argument("--x", type=int); p.add_argument("--y", type=int, help="a point on their shirt")
+    p.add_argument("--who", type=int, help="take the point from gallery number N in --work/who.json")
+    colour_args(p)
+    p.add_argument("--color-hint", action="store_true",
+                   help="sample only --color/--hsv pixels near the point (automatic with --who)")
+    p.add_argument("--work", default="work")
     p.add_argument("--name", default="me"); p.add_argument("--features", default="",
                                                            help="what else identifies them: knee sleeve, shoes, hair")
     p.set_defaults(fn=cmd_profile)
@@ -172,6 +247,31 @@ def main(argv=None):
                                                                   help="shooter's shirt position (from candidates/sheet)")
     p.add_argument("--follow", type=float, default=5.0, help="seconds to follow the ball after the release")
     p.set_defaults(fn=cmd_verify)
+
+    p = sp.add_parser("who", help="gallery of everyone in the colour"); p.add_argument("files", nargs="+")
+    colour_args(p); p.add_argument("--work", default="work"); p.add_argument("--n", type=int, default=12)
+    p.set_defaults(fn=cmd_who)
+
+    p = sp.add_parser("search", help="rank candidates over whole files"); p.add_argument("files", nargs="+")
+    colour_args(p); p.add_argument("--profile"); p.add_argument("--work", default="work")
+    p.add_argument("--mode", choices=["mine", "any"], default="mine")
+    p.add_argument("--show", type=int, default=10); p.set_defaults(fn=cmd_search)
+
+    p = sp.add_parser("review", help="next batch of previews"); p.add_argument("--work", default="work")
+    p.add_argument("--batch", type=int, default=6)
+    p.add_argument("--kinds", help="only these kinds, e.g. my-shot,close-up")
+    p.add_argument("--again", action="store_true", help="include candidates already shown")
+    p.add_argument("--spread", type=float, default=30.0, help="min seconds between picks in one batch")
+    p.set_defaults(fn=cmd_review)
+
+    p = sp.add_parser("skip", help="leave a stretch out of future batches")
+    p.add_argument("file", help="file name or prefix, e.g. IMG_8969"); p.add_argument("start", help="s or m:ss")
+    p.add_argument("end", help="s, m:ss, or 'end'"); p.add_argument("--work", default="work")
+    p.set_defaults(fn=cmd_skip)
+
+    p = sp.add_parser("mark", help="record a verdict"); p.add_argument("id", help="candidate id, or N from the last board")
+    p.add_argument("verdict", choices=list(session.VERDICTS)); p.add_argument("--note", default="")
+    p.add_argument("--work", default="work"); p.set_defaults(fn=cmd_mark)
 
     p = sp.add_parser("cut", help="export a clip"); p.add_argument("src"); p.add_argument("out")
     p.add_argument("--start", type=float, required=True); p.add_argument("--dur", type=float, required=True)

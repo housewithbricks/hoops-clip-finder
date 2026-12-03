@@ -79,6 +79,28 @@ class Smoke(unittest.TestCase):
         main(["verify", self.src, out, "--t", "2.0", "--x", "200", "--y", "540", "--follow", "2"])
         self.assertEqual(sorted(os.listdir(out)), ["1-context.jpg", "2-release.jpg", "3-follow.jpg"])
 
+    def test_session_loop(self):
+        """No timestamps: who -> search -> review -> mark by board number -> skip."""
+        from hoopsclip import session
+        from hoopsclip.cli import main
+        work = os.path.join(self.tmp, "sess")
+        os.makedirs(work)
+        ranges = PRESETS["green"]
+        self.assertTrue(session.who(work, [self.src], ranges, n=2))
+        self.assertTrue(os.path.exists(os.path.join(work, "who.jpg")))
+        cands = session.search(work, [self.src], ranges)
+        shots = [c for c in cands if c["kind"] == "my-shot"]
+        self.assertTrue(shots and 1.0 <= shots[0]["t"] <= 2.5, cands)
+        picked, board = session.review(work, batch=2)
+        self.assertTrue(os.path.exists(board))
+        for c in picked:
+            self.assertTrue(os.path.exists(c["preview"]) and os.path.exists(c["strip"]))
+        main(["mark", "1", "yes", "--note", "the shot", "--work", work])
+        with open(os.path.join(work, "marks.json")) as fh:
+            self.assertEqual(json.load(fh)["marks"][picked[0]["id"]]["verdict"], "yes")
+        main(["skip", "game", "0", "0:05", "--work", work])
+        self.assertEqual(session.review(work, batch=5, include_shown=True), ([], None))
+
 
 if __name__ == "__main__":
     unittest.main()

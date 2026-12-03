@@ -15,11 +15,14 @@ brew install ffmpeg                                                        # nee
 
 Then ask Claude: *"Find the clips of me scoring in these game videos. I'm in the green shirt with the black knee sleeve."* Or: *"Pull the best plays out of this game."*
 
+You don't need timestamps. Claude shows a numbered gallery and asks which player is you. It then searches every file, pre-screens the candidates itself, and sends short preview clips back to you: *"Is this what you want?"* Your answers steer the next batch.
+
 ## Skills
 
 | Skill | Job |
 |---|---|
 | `hoops-clip-finder` | the overall workflow: scan, rank, verify, export |
+| `hoops-review-loop` | no timestamps: gallery → search all files → pre-screen → preview batches → learn from answers |
 | `hoops-player-id` | build a player profile so same-colour teammates aren't mistaken for you |
 | `hoops-find-timestamp` | search protocol for "around 9:30 in the second video" |
 | `hoops-verify-play` | five-fact check before anything is cut or called a bucket |
@@ -35,9 +38,28 @@ python3 scripts/hoops.py sheet       contact sheet of a window, crop + pixel gri
 python3 scripts/hoops.py cut         export an upright SDR clip
 python3 scripts/hoops.py profile     save who the player is (colour, features, reference crop)
 python3 scripts/hoops.py verify      evidence pack for one play: context, release, ball-to-rim
+
+# session over whole recordings (no timestamps; state lives in --work)
+python3 scripts/hoops.py who         numbered gallery of everyone in the colour -> "which one is you?"
+python3 scripts/hoops.py search      scan every file once (cached), rank candidates from several detectors
+python3 scripts/hoops.py review      next batch: preview clips, pre-screen strips, numbered board
+python3 scripts/hoops.py mark        verdict by board number: yes / no / not-me / maybe
+python3 scripts/hoops.py skip        hide a stretch (warm-ups, breaks) from later batches
 ```
 
-## Example
+## Examples
+
+No timestamps:
+
+```bash
+python3 scripts/hoops.py who game1.MOV game2.MOV --color green --work work         # show work/who.jpg, ask which number
+python3 scripts/hoops.py profile work/me.profile.json --who 2 --work work --features "black knee sleeve"
+python3 scripts/hoops.py search game1.MOV game2.MOV --profile work/me.profile.json --work work
+python3 scripts/hoops.py review --work work --batch 8                                # read strips, send keepers' clips
+python3 scripts/hoops.py mark 3 yes --work work; python3 scripts/hoops.py skip game2 0 2:00 --work work
+```
+
+With a timestamp:
 
 ```bash
 python3 scripts/hoops.py scan game.MOV work/game.json --color green

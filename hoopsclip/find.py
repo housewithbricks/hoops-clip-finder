@@ -7,11 +7,18 @@ import cv2
 from .video import BALL, ffprobe, frames, mask, fmt_t
 
 
-def pick_color(src, t, x, y, radius=6, dh=12, ds=70, dv=80):
+def pick_color(src, t, x, y, radius=6, dh=12, ds=70, dv=80, hint=None, search=70):
+    """HSV range for the shirt at (x, y). With `hint` (a loose colour range), sample only the
+    hint-coloured pixels within `search` px - robust when (x, y) is only roughly on the shirt."""
     info = ffprobe(src)
     f = next(frames(src, info["upright"][0], start=t, info=info, max_frames=1))
     hsv = cv2.cvtColor(f, cv2.COLOR_BGR2HSV)
     patch = hsv[max(0, y - radius):y + radius + 1, max(0, x - radius):x + radius + 1].reshape(-1, 3)
+    if hint:
+        win = hsv[max(0, y - search):y + search + 1, max(0, x - search):x + search + 1]
+        m = mask(win, hint) > 0
+        if m.sum() >= 30:
+            patch = win[m]
     h, s, v = [int(np.median(patch[:, i])) for i in range(3)]
     # shirts swing from shadow to direct light, so keep the top of S and V open
     lo = [max(0, h - dh), max(40, s - ds), max(40, v - dv)]
@@ -42,14 +49,35 @@ def scan(src, ranges, fps=5.0, width=270, start=None, dur=None):
     return {"src": src, "fps": fps, "scale": scale, "width": width, "height": height, "rows": rows}
 
 
+def static_cells(rows, idx, cell=10, frac=0.08, min_area=0, min_secs=20.0):
+    """Grid cells where blobs of kind idx (1 = jersey, 2 = ball) sit in > frac of all frames and
+    for at least min_secs in total: fixed objects (bags, signs, walls, rim), not players or the ball.
+    min_secs stops a short clip's only player from being called furniture."""
+    occ = {}
+    for r in rows:
+        for x, y, w, h, a in r[idx]:
+            if a >= min_area:
+                k = (int((x + w / 2) // cell), int((y + h / 2) // cell))
+                occ[k] = occ.get(k, 0) + 1
+    fps = (len(rows) - 1) / max(1e-6, rows[-1][0] - rows[0][0]) if len(rows) > 1 else 1.0
+    need = max(frac * max(1, len(rows)), min_secs * fps)
+    return {k for k, v in occ.items() if v > need}
+
+
+def is_static(blob, static, cell=10):
+    x, y, w, h, _ = blob
+    return (int((x + w / 2) // cell), int((y + h / 2) // cell)) in static
+
+
 def candidates(scan_data, min_area=25, top=40, near=None):
     """Rank moments where a ball blob sits just above a jersey blob (gather / shot pocket)."""
     sc, rows = scan_data["scale"], scan_data["rows"]
+    fixed = static_cells(rows, 1, min_area=min_area)
     held = {}
     for t, jerseys, balls in rows:
         best = None
         for gx, gy, gw, gh, ga in jerseys:
-            if ga < min_area:
+            if ga < min_area or is_static((gx, gy, gw, gh, ga), fixed):
                 continue
             gcx = gx + gw / 2
             for bx, by, bw, bh, _ in balls:
@@ -137,6 +165,8 @@ def shots_in_air(scan_data, top=40, near=None, sky=0.42, static_frac=0.08, cell=
 
 
 def tile(imgs, cols, pad=4):
+    h0, w0 = imgs[0].shape[:2]
+    imgs = [x if x.shape[:2] == (h0, w0) else cv2.resize(x, (w0, h0)) for x in imgs]
     rows = []
     for i in range(0, len(imgs), cols):
         row = imgs[i:i + cols] + [np.zeros_like(imgs[0])] * (cols - len(imgs[i:i + cols]))
