@@ -21,7 +21,8 @@ from .video import cut, ffprobe, fmt_t, require_ffmpeg, resolve_colour
 
 def _colour(a):
     if getattr(a, "profile", None):
-        return json.load(open(a.profile))["hsv"]
+        with open(a.profile) as fh:
+            return json.load(fh)["hsv"]
     return resolve_colour(getattr(a, "color", None), getattr(a, "hsv", None))
 
 
@@ -49,19 +50,22 @@ def cmd_pick_color(a):
 
 def cmd_scan(a):
     d = find.scan(a.src, _colour(a), fps=a.fps, width=a.width, start=a.start, dur=a.dur)
-    json.dump(d, open(a.out, "w"))
+    with open(a.out, "w") as fh:
+        json.dump(d, fh)
     print(f"{a.src}: {len(d['rows'])} frames scanned -> {a.out}")
 
 
 def cmd_candidates(a):
-    d = json.load(open(a.scan))
+    with open(a.scan) as fh:
+        d = json.load(fh)
     if a.mode == "mine":
         rows = find.candidates(d, min_area=a.min_area, top=a.top, near=a.near)
     else:
         rows = find.shots_in_air(d, top=a.top, near=a.near)
     find.print_candidates(rows)
     if a.out:
-        json.dump(rows, open(a.out, "w"), indent=1)
+        with open(a.out, "w") as fh:
+            json.dump(rows, fh, indent=1)
 
 
 def cmd_sheet(a):
@@ -81,7 +85,8 @@ def cmd_profile(a):
     cv2.imwrite(ref, f[y:y + hh, x:x + w])
     prof = {"name": a.name, "features": a.features, "hsv": rng, "median_hsv": [h, s, v],
             "ref": {"src": os.path.abspath(a.src), "t": a.t, "x": a.x, "y": a.y}, "ref_image": os.path.abspath(ref)}
-    json.dump(prof, open(a.out, "w"), indent=1)
+    with open(a.out, "w") as fh:
+        json.dump(prof, fh, indent=1)
     print(f"profile -> {a.out}  (reference crop {ref})")
     if s < 60:
         print("warning: low-saturation kit; colour will not single this player out", file=sys.stderr)
