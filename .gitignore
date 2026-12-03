@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+work/
+clips/
+*.mp4
+*.mov
+*.MOV
+*.jpg
+*.png
+*.json
+!references/*.json
+.DS_Store
